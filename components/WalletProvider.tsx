@@ -44,6 +44,7 @@ import {
   loadAccountLabel,
   saveAccountLabel,
 } from "../lib/account-label";
+import { resolveLockReason, type LockReason } from "../lib/auto-lock-ui";
 
 /**
  * Where the self-custody wallet is in its lifecycle, independent of the
@@ -73,6 +74,8 @@ interface WalletContextValue {
   fetchedAt: number | null;
   /** Plain-language, redacted error for the UI (see lib/errors.ts). */
   error: string | null;
+  /** Why the last lock happened, for /unlock copy (UI-observable only). */
+  lockReason: LockReason | null;
   /** Lock the session now; the gate routes to /unlock. */
   lock: () => void;
   /** Erase the stored wallet and lock. UI must confirm the backup first. */
@@ -96,6 +99,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AccountStatus>("loading");
   const [fetchedAt, setFetchedAt] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [lockReason, setLockReason] = useState<LockReason | null>(null);
   const keyRef = useRef<string | null>(null);
   // Security-log recording (issue #25): the previous lifecycle status, so
   // only genuine transitions are recorded (the first sync after mount
@@ -105,6 +109,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   // cannot change lock/unlock behaviour.
   const prevWalletStatusRef = useRef<WalletStatus | null>(null);
   const pendingLockDetailRef = useRef<SecurityEventDetail | null>(null);
+  const manualLockRef = useRef(false);
   // eslint-disable-next-line react-hooks/refs -- mirror of publicKey for use inside callbacks
   keyRef.current = publicKey;
 
@@ -211,6 +216,16 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       // from a wallet that is already gone, so clear it too.
       clearSecurityLog();
     }
+    // UI-only lock reason: inferred from the same visible transition.
+    if (next === "unlocked") {
+      manualLockRef.current = false;
+      setLockReason(null);
+    } else if (prev === "unlocked" && next === "locked") {
+      const tabHidden =
+        typeof document !== "undefined" && document.visibilityState === "hidden";
+      setLockReason(resolveLockReason({ manual: manualLockRef.current, tabHidden }));
+      manualLockRef.current = false;
+    }
     pendingLockDetailRef.current = null;
     prevWalletStatusRef.current = next;
     setWalletStatus(next);
@@ -247,11 +262,15 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const lock = useCallback(() => {
     // Only label the lock "manual" when it will actually transition;
     // otherwise a stale label could misattribute a later auto-lock.
-    if (isUnlocked()) pendingLockDetailRef.current = "manual";
+    const wasUnlocked = isUnlocked();
+    if (wasUnlocked) pendingLockDetailRef.current = "manual";
+    manualLockRef.current = wasUnlocked;
     lockSession();
   }, []);
 
   const logout = useCallback(() => {
+    manualLockRef.current = false;
+    setLockReason(null);
     logoutWallet();
     // Also cleared by the transition to "none" in syncFromSession;
     // repeated here so logout clears even if no transition fired.
@@ -295,6 +314,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       status,
       fetchedAt,
       error,
+      lockReason,
       lock,
       logout,
       refresh,
@@ -314,6 +334,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       status,
       fetchedAt,
       error,
+      lockReason,
       lock,
       logout,
       refresh,
