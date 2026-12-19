@@ -44,8 +44,13 @@ export default function CreateWalletPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [replaceAcknowledged, setReplaceAcknowledged] = useState(false);
 
-  const replacing = walletStatus === "locked" || walletStatus === "unlocked";
+  const replacing =
+    walletStatus === "locked" ||
+    walletStatus === "unlocked" ||
+    walletStatus === "damaged";
+  const canStart = !replacing || replaceAcknowledged;
 
   const strength = useMemo(() => passwordStrength(password), [password]);
   const passwordReady =
@@ -120,7 +125,10 @@ export default function CreateWalletPage() {
     <div className="mx-auto flex max-w-md flex-col gap-5">
       {replacing && stage === "choice" && (
         <div className="rounded-xl border border-danger/30 bg-danger/5 p-4 text-sm text-ink">
-          This browser already holds a wallet. Creating or importing a new one
+          {walletStatus === "damaged"
+            ? "This browser holds damaged wallet data that Nyx cannot read."
+            : "This browser already holds a wallet."}{" "}
+          Creating or importing a new one
           <span className="font-medium"> replaces and erases it</span> — make sure the
           current wallet&apos;s secret key is backed up first.{" "}
           <button
@@ -128,8 +136,18 @@ export default function CreateWalletPage() {
             className="font-medium text-blush-500 hover:text-blush-600"
             onClick={() => router.replace("/unlock")}
           >
-            Go to unlock →
+            {walletStatus === "damaged" ? "Go to recovery →" : "Go to unlock →"}
           </button>
+          <label className="mt-3 flex items-start gap-2 text-sm text-ink">
+            <input
+              type="checkbox"
+              checked={replaceAcknowledged}
+              onChange={(e) => setReplaceAcknowledged(e.target.checked)}
+              className="mt-0.5 accent-blush-500"
+            />
+            I understand this replaces the existing stored data, and I have my secret key
+            backup saved somewhere safe.
+          </label>
         </div>
       )}
 
@@ -155,8 +173,10 @@ export default function CreateWalletPage() {
             </a>
           </p>
           <div className="mt-4 flex flex-col gap-3">
-            <Button onClick={startCreate}>Create a new wallet</Button>
-            <Button variant="secondary" onClick={startImport}>
+            <Button onClick={startCreate} disabled={!canStart}>
+              Create a new wallet
+            </Button>
+            <Button variant="secondary" onClick={startImport} disabled={!canStart}>
               Import an existing secret key
             </Button>
           </div>
