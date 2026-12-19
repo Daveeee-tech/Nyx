@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 
+import { VerifySiteHelp } from "../../components/VerifySite";
 import { Button } from "../../components/ui/Button";
 import { DisplayPreferences } from "../../components/DisplayPreferences";
 import { Card, CardTitle } from "../../components/ui/Card";
@@ -33,7 +34,18 @@ const BUILD_COMMIT = process.env.NEXT_PUBLIC_COMMIT_SHA ?? "local";
 type CheckState = "idle" | "checking" | "ok" | "error";
 
 export default function StatusPage() {
-  const { publicKey, accountLabel, setAccountLabel, clearAccountLabel, walletStatus, balances, reserve, notFunded, status, fetchedAt } = useWallet();
+  const {
+    publicKey,
+    accountLabel,
+    setAccountLabel,
+    clearAccountLabel,
+    walletStatus,
+    balances,
+    reserve,
+    notFunded,
+    status,
+    fetchedAt,
+  } = useWallet();
   const [labelDraft, setLabelDraft] = useState(accountLabel ?? "");
   const [labelError, setLabelError] = useState<string | null>(null);
   const [state, setState] = useState<CheckState>("idle");
@@ -112,6 +124,7 @@ export default function StatusPage() {
   return (
     <div className="flex flex-col gap-[var(--nyx-list-gap)]">
       <DisplayPreferences />
+      <VerifySiteHelp />
       <Card>
         <CardTitle>Status</CardTitle>
         <p className="text-sm text-dim">
@@ -158,8 +171,8 @@ export default function StatusPage() {
         <Card>
           <CardTitle>Account nickname</CardTitle>
           <p className="mb-3 text-sm text-dim">
-            This nickname stays in this browser and is tied to this wallet. Your
-            public address remains the account identity.
+            This nickname stays in this browser and is tied to this wallet. Your public
+            address remains the account identity.
           </p>
           <form
             onSubmit={(event) => {
