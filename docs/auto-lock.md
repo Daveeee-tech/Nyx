@@ -1,18 +1,21 @@
 # Auto-lock policy UX (issue #19, UI only)
 
-Status: UI shipped behind existing session state; session internals unchanged.
-This document records the user-facing audit, the UI design, the proposed
-session interface for maintainer review, and the edge-case behaviour.
+Status: UI shipped behind existing session state; lock behaviour and the
+5-minute timeout are unchanged. `lib/wallet/session.ts` adds only read-only
+timing observation (`getInactivityDeadline` and `subscribeSessionActivity`)
+so the warning follows the real schedule. This document records the
+user-facing audit, the UI design, the session interface status, and the
+edge-case behaviour.
 
 ## 1. Audit: what the user sees vs what is internal
 
-| Surface                          | Observable to the UI / user today                                                                                                                                                                                                                                                | Internal (read-only for this issue)                                                                                                                                                       |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app/unlock/page.tsx`            | Shows stored short address and a generic wrong-password message; explains the 5-minute idle lock and tab-close behaviour; before this issue it showed no reason for the lock and no pre-lock warning.                                                                            | None — the page only calls `unlockWithPassword`, never session internals.                                                                                                                 |
-| `app/send/page.tsx` / `SendForm` | Form state lives in React state; signing calls `signAndSubmit`, which throws `WalletLockedError` after lock; locking routes away to `/unlock` through `WalletGate`, unmounting the form.                                                                                         | `signTransactionXdr` refuses while locked. No form state is persisted (by design).                                                                                                        |
-| `components/WalletGate.tsx`      | Renders nothing protected while locked, so the form disappears; routes to `/unlock`.                                                                                                                                                                                             | None.                                                                                                                                                                                     |
-| `components/WalletProvider.tsx`  | `walletStatus` (`checking`/`none`/`locked`/`unlocked`/`damaged`/`unavailable`), `publicKey`, balances, `lock()`, `logout()`; subscribes to `subscribeSession` for lock/unlock transitions.                                                                                       | This issue adds `lockReason` derived purely from visible transitions: manual (`lock()` called), background tab (`document.visibilityState === "hidden"` at the lock transition), or idle. |
-| `lib/wallet/session.ts`          | Exports `INACTIVITY_TIMEOUT_MS` (5 min), `isUnlocked`, `getPublicKey`, `unlockSession`, `lockSession`, `touchSession`, `subscribeSession`, `startSessionWatchers`. Events `pointerdown`, `keydown`, `visibilitychange` reset the timer; lock on timeout, tab close, manual lock. | The timer, key holder, and listener notifications are private. No session code changed in this issue.                                                                                     |
+| Surface                          | Observable to the UI / user today                                                                                                                                                                                                                                                                                                     | Internal (read-only for this issue)                                                                                                                                                       |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app/unlock/page.tsx`            | Shows stored short address and a generic wrong-password message; explains the 5-minute idle lock and tab-close behaviour; before this issue it showed no reason for the lock and no pre-lock warning.                                                                                                                                 | None — the page only calls `unlockWithPassword`, never session internals.                                                                                                                 |
+| `app/send/page.tsx` / `SendForm` | Form state lives in React state; signing calls `signAndSubmit`, which throws `WalletLockedError` after lock; locking routes away to `/unlock` through `WalletGate`, unmounting the form.                                                                                                                                              | `signTransactionXdr` refuses while locked. No form state is persisted (by design).                                                                                                        |
+| `components/WalletGate.tsx`      | Renders nothing protected while locked, so the form disappears; routes to `/unlock`.                                                                                                                                                                                                                                                  | None.                                                                                                                                                                                     |
+| `components/WalletProvider.tsx`  | `walletStatus` (`checking`/`none`/`locked`/`unlocked`/`damaged`/`unavailable`), `publicKey`, balances, `lock()`, `logout()`; subscribes to `subscribeSession` for lock/unlock transitions.                                                                                                                                            | This issue adds `lockReason` derived purely from visible transitions: manual (`lock()` called), background tab (`document.visibilityState === "hidden"` at the lock transition), or idle. |
+| `lib/wallet/session.ts`          | Exports `INACTIVITY_TIMEOUT_MS` (5 min), `isUnlocked`, `getPublicKey`, `unlockSession`, `lockSession`, `touchSession`, `subscribeSession`, `subscribeSessionActivity`, `getInactivityDeadline`, `startSessionWatchers`. Events `pointerdown`, `keydown`, `visibilitychange` reset the timer; lock on timeout, tab close, manual lock. | The timer, key holder, and state-transition listener internals stay private. Read-only timing observation was added for the warning; lock/unlock/timeout logic is unchanged.              |
 
 **Two behaviours worth stating plainly:** `visibilitychange` (hiding or
 showing the tab) counts as activity today, so backgrounding resets the
@@ -26,10 +29,10 @@ expires in the background, the lock fires while hidden. Sessions are per tab
 
 - Mounted in `app/layout.tsx` inside `WalletProvider`, so it appears on every
   protected screen including `/send` and `/trustlines`.
-- Schedules at `INACTIVITY_TIMEOUT_MS - 30_000` (4:30) after unlock or any
-  activity event, mirrors the same three activity events for its own
-  rescheduling, and shows a fixed, non-modal warning for the last 30 seconds
-  with a countdown to the existing 5-minute lock.
+- Reads the real session deadline (`getInactivityDeadline()`) and reschedules
+  from `subscribeSessionActivity()` instead of running a mirrored timer or
+  event list that could drift. It shows the fixed, non-modal warning during
+  the last 30 seconds and counts down to that same deadline.
 - **Does not extend the session.** It never calls `touchSession`. The only
   way to reset the timer is user activity, which already resets the session
   through the existing watchers. An extension button is rendered only if a
@@ -86,47 +89,44 @@ form via `WalletGate` and nothing is written to storage (asserted in
 | Warning UI fails to render               | Session watchers are independent; lock still fires at 5 minutes (`tests/session.test.ts` keeps this pinned, UI tests use the real session timer).                                                                                                                  |
 | Warning fires while typing               | `keydown` resets both timers; the warning hides and no focus is moved. The live region announces at thresholds only, avoiding every-second screen-reader chatter.                                                                                                  |
 
-## 4. Proposed session interface (maintainer review only)
+## 4. Session interface status (read-only timing shipped)
 
-The UI currently infers lock reason from `walletStatus` transitions and
-`document.visibilityState`, with a mock/fallback that ships independently.
-A cleaner maintainer-owned interface would let the session state the reason
-and activity time directly (backwards-compatible with the existing listener):
+To remove the drift risk in the original proposal, `lib/wallet/session.ts`
+now exports read-only timing observation (lock/unlock/timeout behaviour is
+unchanged):
 
 ```ts
-export type SessionLockReason = "idle" | "manual" | "tab-hidden" | "tab-close" | "logout";
+/** Monotonic timestamp (ms) when the inactivity lock will fire, or null. */
+export function getInactivityDeadline(): number | null;
 
-export interface SessionSnapshot {
-  unlocked: boolean;
-  lastActivityAt: number;
-  lockedReason: SessionLockReason | null;
-}
-
-export function getSessionSnapshot(): SessionSnapshot;
-
-export interface SessionEvent {
-  type: "unlock" | "lock";
-  reason?: SessionLockReason;
-  at: number;
-}
-
-export function subscribeSession(listener: (event?: SessionEvent) => void): () => void;
+/** Fired when the inactivity timer resets (activity/unlock) or clears (lock). */
+export function subscribeSessionActivity(listener: () => void): () => void;
 ```
 
-Proposed semantics for maintainer consideration:
+`AutoLockWarning` uses only these exports for timing and the existing
+`subscribeSession` for lock/unlock transitions. It no longer duplicates the
+activity-event list or computes a separate inactivity schedule. Tests cover
+a direct `touchSession()` reset (no DOM event) to prove the warning follows
+the real session schedule.
+
+Still proposed for maintainer consideration (not implemented; UI keeps its
+observable fallback):
 
 - `visibilitychange` no longer counts as activity (or only counts when
   becoming visible); hidden time should not silently extend the session.
-- Distinct `tab-hidden` reason when the timeout expiry occurs while hidden;
-  `tab-close`/`logout` are currently indistinguishable from UI-only state.
+- Distinct `tab-hidden` reason from the session when the timeout expiry
+  occurs while hidden; `tab-close`/`logout` are currently indistinguishable
+  from UI-only state.
 - Optional cross-tab signal (e.g. `BroadcastChannel`/`storage` event) so an
   active tab can tell the user another tab locked; this changes session
   behaviour and stays out of scope here.
 - No change to the 5-minute timeout value or a user-configurable timeout
   without an ADR; the warning lead is a UI constant (30s) today.
 
-Until that interface exists, `lib/auto-lock-ui.ts` holds the UI fallback
-(`resolveLockReason`, `lockReasonCopy`, warning timing helpers).
+`lib/auto-lock-ui.ts` still holds copy and countdown helpers
+(`resolveLockReason`, `lockReasonCopy`, `warningDelayMs`, `secondsRemaining`).
+`warningDelayMs` now takes the real session deadline instead of a mirrored
+inactivity timeout.
 
 ## 5. Usability notes
 
@@ -143,24 +143,29 @@ Until that interface exists, `lib/auto-lock-ui.ts` holds the UI fallback
   password field.
 - The warning's screen-reader announcements happen at 30s, 10s, 5s, 1s and
   lock, not every second; the visible countdown updates every second.
-- Manual screenshots/recording to attach to the PR: idle path (warning at
-  4:30, locked reason at `/unlock`), hidden-tab path (hide tab, wait past
-  deadline, refocus → background-tab reason), manual-lock path (Lock button
-  → manual reason). Follow the checklist in
-  [docs/testing-checklist.md](testing-checklist.md#24-auto-lock-warning-and-locked-reason-issue-19).
+- Manual browser checks are recorded in
+  [docs/testing-checklist.md](testing-checklist.md#29-manual-browser-checks-record):
+  idle path (warning at 4:30, locked reason at `/unlock`), hidden-tab path
+  (simulated hidden tab, lock past deadline → background-tab reason), and
+  manual-lock path (Lock button → manual reason). The 5-minute timing was
+  checked with the browser's accelerated clock, not a wall-clock wait;
+  remaining manual pass items are listed in that record. Follow the checklist
+  in
+  [docs/testing-checklist.md](testing-checklist.md#28-auto-lock-warning-and-locked-reason-issue-19).
 
 ## 6. Testing
 
-- `tests/auto-lock-ui.test.ts`: helper/copy unit tests (30s lead, reason
-  priority, countdown clamp, distinct copy).
+- `tests/auto-lock-ui.test.ts`: helper/copy unit tests (30s lead, deadline
+  delay, reason priority, countdown clamp, distinct copy).
 - `tests/components/auto-lock-warning.test.tsx`: fake-timer tests for warning
-  timing against the real session timer, no extension/no storage writes,
-  policy-gated extend control, activity resets via keyboard and pointer,
-  system clock jump, locked state renders nothing, and all three locked
-  reasons on `/unlock` plus no invented reason after reload.
+  timing against the real session deadline, direct `touchSession()` reset,
+  no extension/no storage writes, policy-gated extend control, activity
+  resets via keyboard and pointer, system clock jump, locked state renders
+  nothing, and all three locked reasons on `/unlock` plus no invented reason
+  after reload.
 - `tests/components/lock-reason-provider.test.tsx`: `WalletProvider`
   transition tests for manual, idle, background-tab, unlock reset, and fresh
   locked load.
-- `tests/session.test.ts`: UI-observable check that the 5-minute schedule is
-  unchanged through the 30s warning window.
-- Manual checklist entry in `docs/testing-checklist.md` section 24.
+- `tests/session.test.ts`: read-only deadline/activity-subscription tests,
+  throw-isolation, and the 5-minute schedule through the 30s warning window.
+- Manual checklist entry in `docs/testing-checklist.md` section 28.

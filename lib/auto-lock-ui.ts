@@ -69,10 +69,14 @@ export function lockReasonCopy(
   };
 }
 
-/** Delay before the warning appears after unlock/activity. */
+/**
+ * Delay before the warning appears, derived from the real session deadline
+ * (`getInactivityDeadline()`) rather than a mirrored inactivity constant.
+ */
 export function warningDelayMs(
+  deadlineMs: number,
   leadMs = AUTO_LOCK_WARNING_LEAD_MS,
-  inactivityMs = INACTIVITY_TIMEOUT_MS
+  nowMs = monotonicNow()
 ): number {
-  return Math.max(0, inactivityMs - leadMs);
+  return Math.max(0, deadlineMs - nowMs - leadMs);
 }

@@ -473,3 +473,7 @@ switch/mid-flow guards (2.3), lock/delete semantics (2.4), wrong-account send
 mitigations (2.5), and the v2 migration/rollback plan (3). Sign-off is
 recorded here after maintainer review; this PR does not implement keystore,
 session, or migration code.
+
+> **Open maintainer action (PR #237 review):** maintainer sign-off is still
+> pending and must be recorded in the table above before implementation
+> starts. The contributor has not self-signed the ADR.

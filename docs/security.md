@@ -218,7 +218,7 @@ Instead it reinforces checks the browser and the user control:
   through; the notice is short and never blocks unlock/create.
 
 Copy checklist for reviewers lives in
-[docs/testing-checklist.md](testing-checklist.md#23-anti-phishing-cues-and-copy-checklist-issue-23).
+[docs/testing-checklist.md](testing-checklist.md#27-anti-phishing-cues-and-copy-checklist-issue-23).
 
 ## If the user's device is compromised
 

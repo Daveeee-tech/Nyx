@@ -13,8 +13,14 @@ describe("auto-lock UI helpers", () => {
   it("warns 30 seconds before the existing 5-minute timeout", () => {
     expect(AUTO_LOCK_WARNING_LEAD_MS).toBe(30_000);
     expect(INACTIVITY_TIMEOUT_MS).toBe(5 * 60_000);
-    expect(warningDelayMs()).toBe(INACTIVITY_TIMEOUT_MS - AUTO_LOCK_WARNING_LEAD_MS);
-    expect(warningDelayMs()).toBe(270_000);
+  });
+
+  it("derives the warning delay from the real session deadline", () => {
+    expect(warningDelayMs(INACTIVITY_TIMEOUT_MS, AUTO_LOCK_WARNING_LEAD_MS, 0)).toBe(
+      270_000
+    );
+    expect(warningDelayMs(100_000, AUTO_LOCK_WARNING_LEAD_MS, 80_000)).toBe(0);
+    expect(warningDelayMs(INACTIVITY_TIMEOUT_MS, 10_000, 1_000)).toBe(289_000);
   });
 
   it("classifies manual locks first, then background-tab idle, then idle", () => {

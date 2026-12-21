@@ -125,7 +125,16 @@ describe("UnlockPage recovery states", () => {
       await renderPage(<UnlockPage />);
 
       expect(h.text().trim().length).toBeGreaterThan(20);
-      expect(h.text()).toContain("Wallet data is damaged");
+      if (
+        fixture.expected.state === "damaged" &&
+        fixture.expected.reason === "newer-version"
+      ) {
+        expect(h.text()).toContain("Wallet saved by a newer version of Nyx");
+        expect(h.text()).toContain("Open the same Nyx address with the newer build");
+        expect(h.text()).toContain("Do not erase this browser profile");
+      } else {
+        expect(h.text()).toContain("Wallet data is damaged");
+      }
       expect(h.text()).toContain("secret key");
       expect(h.text()).toContain("recovery");
       // No password prompt for an unreadable blob, and no automatic /create.
@@ -138,12 +147,20 @@ describe("UnlockPage recovery states", () => {
     }
   );
 
-  it("newer schema copy tells the user to open the newer build, not to erase", async () => {
-    const fixture = CORRUPTION_FIXTURES.find((f) => f.id === "version-newer")!;
-    installFakeStorage(fixture.entries);
-    await renderPage(<UnlockPage />);
-    expect(h.text()).toContain("newer version of Nyx");
-    expect(h.text()).toContain("do not erase this browser profile");
+  it("newer schema copy covers the explicit newer-build path, not just damage", async () => {
+    for (const id of ["version-newer", "future-key-only"]) {
+      const fixture = CORRUPTION_FIXTURES.find((f) => f.id === id)!;
+      installFakeStorage(fixture.entries);
+      await h.unmount();
+      h = createHarness();
+      await renderPage(<UnlockPage />);
+      expect(h.text()).toContain("Wallet saved by a newer version of Nyx");
+      expect(h.text()).toContain("newer version of Nyx");
+      expect(h.text()).toContain("Do not erase this browser profile");
+      expect(h.text()).toContain("Open the same Nyx address with the newer build");
+      expect(h.text()).toContain("only copy of that newer wallet");
+      expect(h.text()).not.toContain("Your funds stay on-chain");
+    }
   });
 
   it("replacing damaged data requires the informed checkbox first", async () => {
@@ -211,13 +228,42 @@ describe("CreateWalletPage overwrite confirmation", () => {
     const before = local.snapshot();
     await renderPage(<CreateWalletPage />);
 
-    expect(h.text()).toContain("damaged wallet data");
+    expect(h.text()).toContain("cannot read in this build");
+    expect(h.text()).toContain("newer version of Nyx");
     expect(h.button("Create a new wallet").disabled).toBe(true);
     expect(h.text()).toContain("Go to recovery");
 
     await click(h.button("Go to recovery →"));
     expect(replace).toHaveBeenCalledWith("/unlock");
     expect(local.snapshot()).toEqual(before);
+  });
+
+  it("blocks create/import for future-key-only data instead of treating it as empty", async () => {
+    const fixture = CORRUPTION_FIXTURES.find((f) => f.id === "future-key-only")!;
+    const local = installFakeStorage(fixture.entries);
+    const before = local.snapshot();
+    await renderPage(<CreateWalletPage />);
+
+    expect(h.text()).toContain("cannot read in this build");
+    expect(h.text()).toContain("newer version of Nyx");
+    expect(h.button("Create a new wallet").disabled).toBe(true);
+    expect(h.button("Import an existing secret key").disabled).toBe(true);
+    expect(local.snapshot()).toEqual(before);
+  });
+
+  it("blocks create and import safely when storage is unavailable", async () => {
+    backend.failGetWith = new Error("Access is denied for this document.");
+    await renderPage(<CreateWalletPage />);
+
+    expect(h.text()).toContain("Wallet storage is unavailable");
+    expect(h.text()).toContain("blocking site storage");
+    expect(h.text()).toContain("cannot read or safely create or import a wallet");
+    expect(h.text()).not.toContain("Set up your wallet");
+    expect(
+      h.container.querySelector('button[type="checkbox"], input[type="checkbox"]')
+    ).toBeNull();
+    expect(h.container.querySelectorAll("button")).toHaveLength(1);
+    expect(h.button("Reload")).toBeTruthy();
   });
 
   it("allows create/import directly on a clean profile with no confirmation wall", async () => {

@@ -8,15 +8,21 @@ import {
   secondsRemaining,
   warningDelayMs,
 } from "../lib/auto-lock-ui";
-import { INACTIVITY_TIMEOUT_MS } from "../lib/wallet/session";
+import {
+  getInactivityDeadline,
+  isUnlocked,
+  subscribeSession,
+  subscribeSessionActivity,
+} from "../lib/wallet/session";
 import { useWallet } from "./WalletProvider";
 
 /**
  * Pre-lock warning UI (issue #19).
  *
  * Shows a non-modal countdown 30 seconds before the existing 5-minute idle
- * lock. It consumes only `walletStatus` from WalletProvider and mirrors the
- * session's existing activity events for rescheduling its own display. It
+ * lock. Timing follows the real session schedule: it reads
+ * `getInactivityDeadline()` and reschedules from `subscribeSessionActivity()`
+ * instead of running a mirrored timer or event list that could drift. It
  * never calls `touchSession`, so the warning itself cannot extend the
  * session; the session's own timer locks on schedule even if this UI fails.
  *
@@ -37,9 +43,6 @@ export interface AutoLockWarningPolicy {
 export const DEFAULT_AUTO_LOCK_WARNING_POLICY: AutoLockWarningPolicy = {
   allowExtend: false,
 };
-
-/** Event names the session watchers treat as activity (read-only mirror). */
-const ACTIVITY_EVENTS = ["pointerdown", "keydown", "visibilitychange"] as const;
 
 export function AutoLockWarning({
   policy = DEFAULT_AUTO_LOCK_WARNING_POLICY,
@@ -72,31 +75,50 @@ export function AutoLockWarning({
       }
     };
 
+    const hide = () => {
+      stopTimers();
+      setSecondsLeft(null);
+    };
+
+    const tick = () => {
+      const deadline = getInactivityDeadline();
+      if (deadline === null) {
+        hide();
+        return;
+      }
+      const left = secondsRemaining(deadline, monotonicNow());
+      setSecondsLeft(left);
+      if (left <= 0) stopTimers();
+    };
+
     const schedule = () => {
       stopTimers();
       setSecondsLeft(null);
-      const delay = warningDelayMs(leadMs, INACTIVITY_TIMEOUT_MS);
+      const deadline = getInactivityDeadline();
+      if (deadline === null) return;
+      const delay = warningDelayMs(deadline, leadMs, monotonicNow());
+      if (delay <= 0) {
+        tick();
+        if (getInactivityDeadline() !== null) tickTimer = setInterval(tick, 1000);
+        return;
+      }
       warnTimer = setTimeout(() => {
-        const deadline = monotonicNow() + leadMs;
-        const update = () => {
-          const left = secondsRemaining(deadline, monotonicNow());
-          setSecondsLeft(left);
-          if (left <= 0) stopTimers();
-        };
-        update();
-        tickTimer = setInterval(update, 1000);
+        tick();
+        if (getInactivityDeadline() !== null) tickTimer = setInterval(tick, 1000);
       }, delay);
     };
 
     schedule();
-    for (const event of ACTIVITY_EVENTS) {
-      window.addEventListener(event, schedule);
-    }
+    const stopActivity = subscribeSessionActivity(schedule);
+    const stopSession = subscribeSession(() => {
+      if (!isUnlocked()) hide();
+      else schedule();
+    });
+
     return () => {
       stopTimers();
-      for (const event of ACTIVITY_EVENTS) {
-        window.removeEventListener(event, schedule);
-      }
+      stopActivity();
+      stopSession();
     };
   }, [active, leadMs]);
 

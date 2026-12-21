@@ -84,6 +84,24 @@ function storage(): Storage {
 }
 
 /**
+ * Look for a sibling key written by a newer schema (`nyx.keystore.v<N>` with
+ * N > current version). An older build must fail closed on that data and
+ * guide the user to the newer build instead of treating the browser as empty.
+ */
+function findFutureKeystoreKey(store: Storage): string | null {
+  const pattern = /^nyx\.keystore\.v(\d+)$/;
+  for (let i = 0; i < store.length; i += 1) {
+    const key = store.key(i);
+    if (!key) continue;
+    const match = pattern.exec(key);
+    if (!match) continue;
+    const version = Number(match[1]);
+    if (Number.isFinite(version) && version > KEYSTORE_VERSION) return key;
+  }
+  return null;
+}
+
+/**
  * Persist the encrypted blob, replacing any wallet already stored.
  *
  * @throws {StorageUnavailableError} If localStorage is not available.
@@ -108,7 +126,16 @@ export function inspectStoredWallet(): StoredWalletState {
   } catch {
     return { state: "unavailable" };
   }
-  if (raw === null) return { state: "missing" };
+  if (raw === null) {
+    try {
+      if (findFutureKeystoreKey(storage())) {
+        return { state: "damaged", reason: "newer-version" };
+      }
+    } catch {
+      return { state: "unavailable" };
+    }
+    return { state: "missing" };
+  }
 
   let parsed: unknown;
   try {
@@ -142,8 +169,12 @@ export function inspectStoredWallet(): StoredWalletState {
  * @throws {KeystoreCorruptedError} If a value exists but is not valid wallet data.
  */
 export function loadKeystore(): EncryptedKeystore | null {
-  const raw = storage().getItem(KEYSTORE_STORAGE_KEY);
-  if (raw === null) return null;
+  const store = storage();
+  const raw = store.getItem(KEYSTORE_STORAGE_KEY);
+  if (raw === null) {
+    if (findFutureKeystoreKey(store)) throw new KeystoreCorruptedError();
+    return null;
+  }
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!isKeystoreShape(parsed)) throw new KeystoreCorruptedError();

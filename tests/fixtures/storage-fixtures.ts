@@ -105,7 +105,7 @@ export const CORRUPTION_FIXTURES: StorageFixture[] = [
         accounts: [{ publicKey: FIXTURE_PUBLIC_KEY, label: "Primary" }],
       }),
     },
-    expected: { state: "missing" },
+    expected: { state: "damaged", reason: "newer-version" },
   },
   {
     id: "truncated-json",

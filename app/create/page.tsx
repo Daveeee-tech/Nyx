@@ -47,17 +47,22 @@ export default function CreateWalletPage() {
   const [busy, setBusy] = useState(false);
   const [replaceAcknowledged, setReplaceAcknowledged] = useState(false);
 
+  const storageUnavailable = walletStatus === "unavailable";
   const replacing =
     walletStatus === "locked" ||
     walletStatus === "unlocked" ||
     walletStatus === "damaged";
-  const canStart = !replacing || replaceAcknowledged;
+  const canStart =
+    !storageUnavailable &&
+    walletStatus !== "checking" &&
+    (!replacing || replaceAcknowledged);
 
   const strength = useMemo(() => passwordStrength(password), [password]);
   const passwordReady =
     password.length >= MIN_PASSWORD_LENGTH && confirmPassword === password;
 
   const startCreate = () => {
+    if (!canStart) return;
     setError(null);
     const created = createWallet();
     setMode("create");
@@ -67,6 +72,7 @@ export default function CreateWalletPage() {
   };
 
   const startImport = () => {
+    if (!canStart) return;
     setError(null);
     setImportError(null);
     setMode("import");
@@ -122,13 +128,32 @@ export default function CreateWalletPage() {
     }
   };
 
+  if (storageUnavailable) {
+    return (
+      <div className="mx-auto flex max-w-md flex-col gap-5">
+        <VerifySiteNotice variant="create" />
+        <Card>
+          <CardTitle>Wallet storage is unavailable</CardTitle>
+          <p className="text-sm text-ink">
+            This browser is blocking site storage, so Nyx cannot read or safely create or
+            import a wallet. This is different from having no wallet: allow site storage
+            for this origin, or leave private browsing, then reload.
+          </p>
+          <div className="mt-4">
+            <Button onClick={() => window.location.reload()}>Reload</Button>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto flex max-w-md flex-col gap-5">
       <VerifySiteNotice variant="create" />
       {replacing && stage === "choice" && (
         <div className="rounded-xl border border-danger/30 bg-danger/5 p-4 text-sm text-ink">
           {walletStatus === "damaged"
-            ? "This browser holds damaged wallet data that Nyx cannot read."
+            ? "This browser holds wallet data that Nyx cannot read in this build. If a newer version of Nyx saved it, open the newer build instead of replacing it."
             : "This browser already holds a wallet."}{" "}
           Creating or importing a new one
           <span className="font-medium"> replaces and erases it</span> — make sure the

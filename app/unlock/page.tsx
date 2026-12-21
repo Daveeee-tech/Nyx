@@ -153,26 +153,57 @@ export default function UnlockPage() {
   }
 
   if (view.kind === "damaged") {
+    const newerVersion = view.reason === "newer-version";
     return (
       <Card className="mx-auto max-w-md">
-        <CardTitle>Wallet data is damaged</CardTitle>
-        <div className="space-y-3 text-sm text-ink">
-          <p role="status">{damagedCopy(view.reason)}</p>
-          <p>
-            Your funds stay on-chain and are not affected by local storage damage. Nyx
-            cannot decrypt damaged data or recover your password.
-          </p>
-          <ul className="list-disc space-y-2 pl-5 text-dim">
-            <li>
-              <span className="text-ink">If you saved your secret key:</span> import it
-              into a new wallet. That replaces the damaged data in this browser.
-            </li>
-            <li>
-              <span className="text-ink">If you did not save your secret key:</span> do
-              not erase this browser profile. Keep it and ask for recovery help first.
-            </li>
-          </ul>
-        </div>
+        <CardTitle>
+          {newerVersion
+            ? "Wallet saved by a newer version of Nyx"
+            : "Wallet data is damaged"}
+        </CardTitle>
+        {newerVersion ? (
+          <div className="space-y-3 text-sm text-ink">
+            <p role="status">{damagedCopy(view.reason)}</p>
+            <p>
+              This browser profile holds the only copy of that newer wallet on this
+              device. Do not erase this browser profile or clear site data — this build
+              cannot read it, but the newer build can.
+            </p>
+            <ol className="list-decimal space-y-2 pl-5 text-dim">
+              <li>
+                Open the same Nyx address with the newer build. It can unlock the wallet
+                and move funds.
+              </li>
+              <li>
+                If you do not have the secret key backup, keep this browser profile and
+                use the newer build. Nyx support cannot recover or downgrade it for you.
+              </li>
+              <li>
+                Only if you have the secret key backup and need to start again in this
+                build: tick the acknowledgement below to replace the newer-version data,
+                then import your secret key on the next screen.
+              </li>
+            </ol>
+          </div>
+        ) : (
+          <div className="space-y-3 text-sm text-ink">
+            <p role="status">{damagedCopy(view.reason)}</p>
+            <p>
+              Your funds stay on-chain and are not affected by local storage damage. Nyx
+              cannot decrypt damaged data or recover your password.
+            </p>
+            <ul className="list-disc space-y-2 pl-5 text-dim">
+              <li>
+                <span className="text-ink">If you saved your secret key:</span> import it
+                into a new wallet. That replaces the damaged data in this browser.
+              </li>
+              <li>
+                <span className="text-ink">If you did not save your secret key:</span> do
+                not erase this browser profile. Keep it and ask for recovery help first.
+              </li>
+            </ul>
+          </div>
+        )}
         <label className="mt-4 flex items-start gap-2 text-sm text-ink">
           <input
             type="checkbox"
@@ -180,8 +211,9 @@ export default function UnlockPage() {
             onChange={(e) => setReplaceAcknowledged(e.target.checked)}
             className="mt-0.5 accent-blush-500"
           />
-          I understand that setting up a new wallet replaces the damaged data in this
-          browser, and I have my secret key backup if I need it.
+          {newerVersion
+            ? "I understand that setting up a new wallet replaces the newer-version wallet data in this browser, and I have my secret key backup if I need it."
+            : "I understand that setting up a new wallet replaces the damaged data in this browser, and I have my secret key backup if I need it."}
         </label>
         <div className="mt-4 flex flex-wrap items-center gap-4">
           <Button

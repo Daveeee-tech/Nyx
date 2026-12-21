@@ -118,7 +118,9 @@ describe("corruption fixture matrix", () => {
     for (const fixture of CORRUPTION_FIXTURES) {
       if (fixture.expected.state !== "damaged") continue;
       backend = installFixture(fixture);
-      expect(backend.getItem(FIXTURE_KEYS.keystore)).not.toBeNull();
+      // Either the v1 key or a future sibling key is present; neither is
+      // treated as an empty browser profile.
+      expect(backend.length).toBeGreaterThan(0);
       expect(inspectStoredWallet().state).toBe("damaged");
       // The raw value stays available for recovery/backup.
       expect(backend.snapshot()).toEqual(fixture.entries);
@@ -131,7 +133,9 @@ describe("corruption fixture matrix", () => {
       [FIXTURE_KEYS.metadata]: JSON.stringify({ version: 1, label: "Primary" }),
       [FIXTURE_KEYS.otherApp]: "keep-me",
     });
-    expect(inspectStoredWallet().state).toBe("missing");
+    // Future keystore data fails closed as newer-version; metadata-only sibling
+    // data does not invent a wallet. Saving the v1 wallet adds only the v1 key.
+    expect(inspectStoredWallet()).toEqual({ state: "damaged", reason: "newer-version" });
     saveKeystore(validKeystoreFixture());
     expect(backend.snapshot()[FIXTURE_KEYS.futureKeystore]).toContain('"version":2');
     expect(backend.snapshot()[FIXTURE_KEYS.metadata]).toContain('"Primary"');
@@ -139,6 +143,7 @@ describe("corruption fixture matrix", () => {
     deleteKeystore();
     expect(backend.snapshot()[FIXTURE_KEYS.futureKeystore]).toContain('"version":2');
     expect(backend.snapshot()[FIXTURE_KEYS.metadata]).toContain('"Primary"');
+    expect(inspectStoredWallet()).toEqual({ state: "damaged", reason: "newer-version" });
   });
 
   it("a damaged blob is only replaced by an explicit save, never by inspection", () => {
@@ -322,7 +327,8 @@ describe("migration rehearsal harness", () => {
       }),
     });
     expect(run.targetKey).toBe("nyx.keystore.v3");
-    expect(inspectStoredWallet().state).toBe("missing"); // no v1 key was invented
+    // The future key is surfaced as newer-version, never as no wallet.
+    expect(inspectStoredWallet()).toEqual({ state: "damaged", reason: "newer-version" });
     expect(backend.getItem(run.targetKey)).toContain('"version":3');
     run.rollback();
     expect(backend.getItem(run.targetKey)).toBeNull();

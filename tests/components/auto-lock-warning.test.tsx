@@ -10,9 +10,11 @@ import {
 } from "../../components/AutoLockWarning";
 import {
   INACTIVITY_TIMEOUT_MS,
+  getInactivityDeadline,
   isUnlocked,
   lockSession,
   startSessionWatchers,
+  touchSession,
   unlockSession,
 } from "../../lib/wallet/session";
 import { KEYSTORE_STORAGE_KEY } from "../../lib/wallet/storage";
@@ -167,6 +169,29 @@ describe("AutoLockWarning timing", () => {
     expect(h.text()).toContain("Automatic lock in 30s");
     expect(isUnlocked()).toBe(true);
 
+    await advance(30_000);
+    expect(isUnlocked()).toBe(false);
+    stopWatchers();
+  });
+
+  it("follows the real session deadline when touchSession resets it directly", async () => {
+    const stopWatchers = startSessionWatchers();
+    unlockSession(Keypair.random().secret());
+    await h.render(<AutoLockWarning />);
+
+    await advance(2 * 60_000);
+    await act(async () => {
+      touchSession(); // no DOM event: the warning must still track the session timer
+    });
+    expect(getInactivityDeadline()).not.toBeNull();
+
+    // The original 4:30 warning slot is now past; no stale mirrored warning.
+    await advance(INACTIVITY_TIMEOUT_MS - 30_000 - 2 * 60_000);
+    expect(h.text()).not.toContain("Automatic lock");
+
+    // New lock deadline is 7:00 from unlock; warning appears at 6:30.
+    await advance(2 * 60_000);
+    expect(h.text()).toContain("Automatic lock in 30s");
     await advance(30_000);
     expect(isUnlocked()).toBe(false);
     stopWatchers();

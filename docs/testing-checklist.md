@@ -508,12 +508,13 @@ below is the live testnet check those fixtures cannot do.
 
 ## 26. Corrupted and partially-migrated storage recovery (issue #33)
 
-Automated coverage is `tests/recovery.test.ts` (fixture matrix, quota, private
-mode, concurrent tabs, downgrade, migration rehearsal) and
-`tests/components/recovery-ui.test.tsx` (wallet status mapping, `/unlock`
-recovery cards, `/create` overwrite confirmation). Fixtures live in
-`tests/fixtures/storage-fixtures.ts` and contain no real secrets. See
-[docs/recovery.md](recovery.md) for the state map and repair UX spec.
+Automated coverage is `tests/recovery.test.ts` (fixture matrix, future-key
+detection, quota, private mode, concurrent tabs, downgrade, migration
+rehearsal) and `tests/components/recovery-ui.test.tsx` (wallet status
+mapping, `/unlock` recovery cards, `/create` overwrite confirmation and
+storage-unavailable block). Fixtures live in `tests/fixtures/storage-fixtures.ts`
+and contain no real secrets. See [docs/recovery.md](recovery.md) for the state
+map and repair UX spec.
 
 - [ ] DevTools → Application → localStorage: confirm only
       `nyx.keystore.v1` exists for a v1 wallet; note there is no metadata key.
@@ -521,19 +522,26 @@ recovery cards, `/create` overwrite confirmation). Fixtures live in
       is damaged" card, not a blank screen and not `/create`; the replace
       button stays disabled until the acknowledgement is ticked; DevTools
       still shows the same damaged value after the page loads.
-- [ ] Replace the value with `{"version":2,...}` → newer-version copy and no
-      password prompt; open `/create` → create/import stay disabled until the
-      acknowledgement is ticked, and "Go to recovery" returns to `/unlock`.
-- [ ] Remove `nyx.keystore.v1` → `/unlock` redirects to `/create` (clean no
-      wallet). Clear/deny site storage (private mode or blocked storage) →
-      "Wallet storage is unavailable", distinct from no wallet and damaged.
+- [ ] Replace the value with `{"version":2,...}` → "Wallet saved by a newer
+      version of Nyx" card with the explicit newer-build steps and no
+      password prompt; open `/create` → warning says to open the newer build
+      and create/import stay disabled until acknowledged; "Go to recovery"
+      returns to `/unlock`.
+- [ ] Add only `nyx.keystore.v2` (remove the v1 key) → `/unlock` shows the
+      same newer-version recovery card; `/create` does not show a clean setup
+      or enabled create/import; the v2 value is unchanged after page load.
+- [ ] Remove `nyx.keystore.v1` (no future key) → `/unlock` redirects to
+      `/create` (clean no wallet). Clear/deny site storage (private mode or
+      blocked storage) → `/unlock` shows "Wallet storage is unavailable" and
+      `/create` shows the same unavailable card with create/import blocked
+      (not a clean form), distinct from no wallet and damaged.
 - [ ] Fill `/create` while a locked wallet exists: the acknowledgement
       checkbox is required before create/import; no stored value changes
       until a wallet is actually finalized.
 - [ ] Confirm a damaged/valid blob with a sibling `nyx.keystore.v2` or
       `nyx.keystore.meta` key: v1 saves/deletes never remove the sibling key.
-- [ ] Manual worst-three notes from docs/recovery.md recorded in the PR with
-      browser profile and screenshots.
+- [ ] Manual checks recorded in section 29 (browser profile/version and
+      observed screens; screenshots where available).
 
 ## 27. Anti-phishing cues and copy checklist (issue #23)
 
@@ -550,9 +558,11 @@ ideas are in [docs/security.md](security.md#anti-phishing-cues-and-origin-awaren
       work on a clean profile.
 - [ ] Every password field states why Nyx asks and that support will never
       ask for the password or secret key: unlock password, create password,
-      confirm password, and import secret-key field.
-- [ ] Header has a **Verify site** link; `/status` help is readable while
-      locked and shows no account address, balances, or secret.
+      confirm password, and import secret-key field. The import hint says
+      "Starts with S, 56 characters" (not 35).
+- [ ] Header has a **Verify site** link (`/status#verify`) on every screen;
+      `/status` help is readable while locked and shows no account address,
+      balances, or secret.
 - [ ] Help covers bookmarks, password managers bound to the origin,
       shortened/redirected links, PWA installed from a clone origin, what to
       do after entering a password on a suspect site (create fresh wallet,
@@ -569,15 +579,20 @@ ideas are in [docs/security.md](security.md#anti-phishing-cues-and-origin-awaren
 
 Automated coverage is `tests/auto-lock-ui.test.ts`,
 `tests/components/auto-lock-warning.test.tsx`,
-`tests/components/lock-reason-provider.test.tsx`, and the UI-observable
-schedule check in `tests/session.test.ts`. Audit, design, and the proposed
-session interface are in [docs/auto-lock.md](auto-lock.md). Session internals
-and the 5-minute timeout are unchanged.
+`tests/components/lock-reason-provider.test.tsx`, and `tests/session.test.ts`.
+Audit, design, and the session interface status are in
+[docs/auto-lock.md](auto-lock.md). The warning reads the real session deadline
+(`getInactivityDeadline`) and reschedules from `subscribeSessionActivity`;
+lock behaviour and the 5-minute timeout are unchanged.
 
 - [ ] Unlock the wallet and leave `/send` and `/trustlines` untouched. At
       about 4:30 a non-modal card appears bottom-centre: "Automatic lock in
       30s" with "Any click or key press resets the timer" and the
       unsent-input warning. It does not steal focus or block the form.
+- [ ] Timing tracks the real session schedule: a direct timer reset
+      (`touchSession`, e.g. activity that the session handles) moves the
+      warning to 30s before the new deadline; the warning never computes its
+      own separate lock time and never extends the session.
 - [ ] Click or type before the countdown ends: the warning disappears and
       the session stays unlocked for another ~5 minutes. The warning itself
       never extends the session (no extend button by default).
@@ -599,6 +614,48 @@ and the 5-minute timeout are unchanged.
 - [ ] DevTools → Application → localStorage: starting a form and letting
       auto-lock fire writes no password, secret key, amount, or signed
       payload. Entries before opening `/send` remain unchanged.
-- [ ] PR notes/screenshots: idle path, hidden-tab path, and manual-lock path
-      recorded with browser profile and version (usability notes in
-      docs/auto-lock.md section 5).
+- [ ] Real-browser auto-lock timing check (idle path, hidden-tab path,
+      manual-lock path): record browser profile/version and observed times in
+      the manual check record (section 29). If a 5-minute real wait is not
+      completed, the record must say so and what fake-timer tests cover
+      instead.
+
+## 29. Manual browser checks record
+
+Recorded 2026-12-21 against a production build (`npm run build` then
+`npm start`) served on the VM preview origin, using the full cloud browser
+(Chromium 158.0.8127.88, `Chrome/158.0.0.0`). Automated suites remain the
+primary coverage; this record lists only what was personally observed.
+
+### Recovery, anti-phishing, and storage checks
+
+| Check                                                                          | Observed result                                                                                                                                                                                                   |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Clean `/create`                                                                | Origin notice shown with the real origin; **Create a new wallet** and **Import an existing secret key** enabled; Header **Verify site** link resolves to `/status#verify`.                                        |
+| Import hint copy                                                               | Shows "Starts with S, 56 characters"; "35 characters" is absent.                                                                                                                                                  |
+| Truncated JSON (`nyx.keystore.v1` = `{"version":1,"kdf":"PBKDF2`)              | `/unlock` showed "Wallet data is damaged" and no password field; **Replace damaged data** stayed disabled until the acknowledgement was ticked; the stored blob was unchanged.                                    |
+| Schema `version:2` in `nyx.keystore.v1`                                        | `/unlock` showed "Wallet saved by a newer version of Nyx" with the explicit newer-build steps and no password field; `/create` warned and disabled create/import with **Go to recovery**; the blob was unchanged. |
+| Future key only (`nyx.keystore.v2` present, v1 absent)                         | `/unlock` showed the same newer-version card and no password field; `/create` blocked create/import and showed **Go to recovery**; the v2 value was unchanged.                                                    |
+| Blocked storage (`localStorage` getter throws `SecurityError` via init script) | `/unlock` showed "Wallet storage is unavailable" and blocking copy; `/create` showed the same card, no create/import controls or overwrite checkbox, and only **Reload** plus header controls.                    |
+| Header **Verify site** from locked `/unlock`                                   | Link present; clicking navigated to `/status#verify`; help and the GitHub private vulnerability reporting link were readable; the full account address was absent from locked `/unlock` and `/status`.            |
+| Manual lock                                                                    | Clicking **Lock** navigated to `/unlock` with "You locked this wallet" and the unsent-form-input note.                                                                                                            |
+
+### Auto-lock timing in a real browser
+
+Run in the same production build and Chromium, using `page.clock` to
+accelerate time (not a 5-minute wall-clock wait):
+
+| Check                  | Observed result                                                                                                                                                                                                                                                                                                   |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Idle warning threshold | Freshly unlocked session with paused clock: at 269,000 ms no warning; at 270,000 ms "Automatic lock in 30s" appeared with live-region text "Automatic lock in 30 seconds. Any click or key press resets the timer."; no extend control.                                                                           |
+| Idle lock              | At 300,000 ms the session locked and `/unlock` showed "Locked after 5 minutes without activity"; the warning was gone and the password field was present.                                                                                                                                                         |
+| Activity reset         | Clicked at 270,000 ms while the warning was showing: the warning disappeared and the session stayed unlocked after a further 5,000 ms; in a clock-accelerated run the warning returned about 270 s after the click.                                                                                               |
+| Hidden-tab path        | With `document.visibilityState` set to `hidden` and `visibilitychange` dispatched, advancing to 300,000 ms locked the session and `/unlock` showed "Locked after inactivity in a background tab" and background-time copy. This was a simulated visibility change in the real browser, not a physical tab switch. |
+
+Not completed in a real browser for these changes: a real wall-clock
+5-minute idle wait, a physical background-tab switch, multi-tab concurrency,
+a system-clock change, and a keyboard/screen-reader pass. The automated
+fake-timer suites (`tests/components/auto-lock-warning.test.tsx`,
+`tests/components/lock-reason-provider.test.tsx`, `tests/session.test.ts`)
+cover those timing paths, but the manual items above remain open for a human
+pass. No screenshots were captured for this record.

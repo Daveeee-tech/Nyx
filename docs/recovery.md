@@ -330,20 +330,23 @@ Nyx v1 stores exactly one key:
 
 There is no separate metadata key in v1. "Keystore present, metadata missing"
 is therefore a normal locked wallet; "metadata present, keystore missing" is a
-partial migration and is treated as **no v1 wallet** while the sibling data is
-kept intact. Other application keys (`nyx.*` or unrelated) are untouched.
+partial migration and is treated as **no v1 wallet** while the metadata key
+is kept intact. A sibling future keystore key (`nyx.keystore.v2`,
+`nyx.keystore.v3`, …) is detected and treated as `damaged` /
+`newer-version`, never as an empty browser profile. Other application keys
+(`nyx.*` or unrelated) are untouched.
 
 ## App state model
 
 `inspectStoredWallet()` in `lib/wallet/storage.ts` classifies storage without
 throwing or mutating anything. `WalletProvider` maps that to `walletStatus`:
 
-| Storage state                                                     | `walletStatus` | Route                | User sees                                                                                  |
-| ----------------------------------------------------------------- | -------------- | -------------------- | ------------------------------------------------------------------------------------------ |
-| No `nyx.keystore.v1` (fresh profile, or only sibling/future keys) | `none`         | `/create`            | Clean setup screen. Creating a wallet writes only `nyx.keystore.v1`; sibling keys survive. |
-| Valid v1 blob, session locked (page load)                         | `locked`       | `/unlock`            | Unlock form with short stored account and password field.                                  |
-| Present key, invalid JSON / shape / unknown version (see below)   | `damaged`      | `/unlock` (recovery) | "Wallet data is damaged" card with state-specific guidance. No password field.             |
-| Browser exposes no usable localStorage or throws on access        | `unavailable`  | `/unlock`            | "Wallet storage is unavailable" card; distinct from no wallet and damaged.                 |
+| Storage state                                                            | `walletStatus` | Route                     | User sees                                                                                    |
+| ------------------------------------------------------------------------ | -------------- | ------------------------- | -------------------------------------------------------------------------------------------- |
+| No `nyx.keystore.v1` and no future keystore key (fresh or metadata only) | `none`         | `/create`                 | Clean setup screen. Creating a wallet writes only `nyx.keystore.v1`; sibling keys survive.   |
+| Valid v1 blob, session locked (page load)                                | `locked`       | `/unlock`                 | Unlock form with short stored account and password field.                                    |
+| Present v1 key or future keystore key, unreadable/newer version (below)  | `damaged`      | `/unlock` (recovery)      | State-specific recovery card. No password field.                                             |
+| Browser exposes no usable localStorage or throws on access               | `unavailable`  | `/unlock` (and `/create`) | "Wallet storage is unavailable" card; create/import is blocked safely, not treated as empty. |
 
 ### Damaged sub-reasons and copy
 
@@ -352,9 +355,10 @@ throwing or mutating anything. `WalletProvider` maps that to `walletStatus`:
 | `invalid-json`        | truncated partial write, empty string, garbage                    | "The stored wallet data is damaged and cannot be decrypted. This is not an empty browser profile — Nyx has not deleted anything."               |
 | `invalid-shape`       | wrong types, missing field, bad public key checksum, unknown tags | Same damage message; envelope is not usable wallet data.                                                                                        |
 | `unsupported-version` | `version: 0` or negative                                          | "This browser holds wallet data in a schema version this build does not support. It cannot be unlocked here."                                   |
-| `newer-version`       | `version: 2` on this v1 build (downgrade)                         | "This browser holds a wallet saved by a newer version of Nyx. This build cannot read it. Open the same site with the newer build to unlock it." |
+| `newer-version`       | `version: 2` on this v1 build, or only `nyx.keystore.v2`          | "This browser holds a wallet saved by a newer version of Nyx. This build cannot read it. Open the same site with the newer build to unlock it." |
 
-All damaged screens tell the user:
+Damaged screens for `invalid-json`, `invalid-shape`, and `unsupported-version`
+tell the user:
 
 1. Funds stay on-chain and are not affected by local storage damage.
 2. Nyx cannot decrypt damaged data or recover the password.
@@ -362,6 +366,30 @@ All damaged screens tell the user:
    replaces the damaged data in this browser.
 4. **If they did not save the secret key:** do not erase the browser profile;
    keep it and ask for recovery help first.
+
+### Newer-version / future-key recovery path
+
+`newer-version` is handled as its own recovery path, not generic damage or
+"no wallet". This covers a v1 blob with a newer `version` and a v1 key that
+is missing while a `nyx.keystore.v<N>` future key exists.
+
+`/unlock` shows **"Wallet saved by a newer version of Nyx"** and tells the
+user:
+
+1. Open the same Nyx address with the newer build to unlock the wallet and
+   move funds.
+2. Do not erase this browser profile or clear site data — it holds the only
+   copy of that newer wallet on this device; support cannot recover or
+   downgrade it.
+3. Only if the user has the secret key backup and needs to start again in
+   this build: tick the acknowledgement, then import the secret key on
+   `/create`. Replacing is explicit and acknowledged; inspection never
+   rewrites or deletes the stored value.
+
+`/create` sees `walletStatus: "damaged"`, so create/import stay disabled
+until acknowledged and the warning says to open the newer build instead of
+replacing it when a newer version saved the data. Saving or deleting a v1
+wallet never touches sibling `nyx.keystore.v2`/`v3` or metadata keys.
 
 ## Repair UX rules
 
@@ -371,6 +399,11 @@ All damaged screens tell the user:
   requires ticking an explicit acknowledgement on `/create`; the
   create/import buttons stay disabled until then. The damaged screen adds its
   own acknowledgement before navigating to `/create`.
+- **Storage unavailable blocks create/import.** When the browser denies site
+  storage, `/create` does not show the clean setup form or enable create/import
+  as if no wallet existed. It shows "Wallet storage is unavailable" and a
+  Reload action, matching `/unlock`; the stored data is neither read nor
+  changed.
 - **No wallet, locked wallet, and damaged wallet look different.** The error
   surfaces use distinct headings and copy. A damaged blob is never presented
   as "no wallet", and `/unlock` never redirects a damaged profile to `/create`
@@ -414,15 +447,15 @@ from the damaged screen. Evaluation:
 
 ## Edge cases covered by fixtures
 
-| Edge case                                 | Behaviour                                                                                                                                      | Fixture / test                                                              |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| Quota exceeded during write               | `saveKeystore` throws; first save leaves `missing`, replacement keeps the previous valid blob loadable. No partial blob is planted.            | `tests/recovery.test.ts` quota cases                                        |
-| Two tabs writing concurrently             | Writes are whole-string replacements; the last complete save wins and is valid. A storage event simply replaces the read value; no half state. | `tests/recovery.test.ts` concurrent tab case                                |
-| Downgrade (newer schema in old build)     | Classified `damaged` with `reason: "newer-version"`; copy tells the user to open the newer build; nothing is deleted or overwritten.           | `version-newer`, `version-partially-migrated`, migration in-place rehearsal |
-| Private-browsing storage vanishes/blocked | Vanished storage becomes `missing` (clean `/create`); throwing storage becomes `unavailable` (storage card). No crash.                         | `tests/recovery.test.ts` and `tests/components/recovery-ui.test.tsx`        |
-| Keystore present, metadata missing        | Normal v1 locked wallet (`valid`).                                                                                                             | `valid-keystore-metadata-missing`                                           |
-| Metadata present, keystore missing        | `missing` for v1; metadata key preserved.                                                                                                      | `metadata-only-no-keystore`                                                 |
-| Future key present, v1 key missing        | `missing` for this build; future key preserved if a v1 wallet is later saved or deleted.                                                       | `future-key-only`                                                           |
+| Edge case                                 | Behaviour                                                                                                                                                                  | Fixture / test                                                              |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Quota exceeded during write               | `saveKeystore` throws; first save leaves `missing`, replacement keeps the previous valid blob loadable. No partial blob is planted.                                        | `tests/recovery.test.ts` quota cases                                        |
+| Two tabs writing concurrently             | Writes are whole-string replacements; the last complete save wins and is valid. A storage event simply replaces the read value; no half state.                             | `tests/recovery.test.ts` concurrent tab case                                |
+| Downgrade (newer schema in old build)     | Classified `damaged` with `reason: "newer-version"`; dedicated newer-version recovery card tells the user to open the newer build; nothing is deleted or overwritten.      | `version-newer`, `version-partially-migrated`, migration in-place rehearsal |
+| Private-browsing storage vanishes/blocked | Vanished storage becomes `missing` (clean `/create`); throwing storage becomes `unavailable` (storage card on `/unlock` and blocked create/import on `/create`). No crash. | `tests/recovery.test.ts` and `tests/components/recovery-ui.test.tsx`        |
+| Keystore present, metadata missing        | Normal v1 locked wallet (`valid`).                                                                                                                                         | `valid-keystore-metadata-missing`                                           |
+| Metadata present, keystore missing        | `missing` for v1; metadata key preserved.                                                                                                                                  | `metadata-only-no-keystore`                                                 |
+| Future key present, v1 key missing        | `damaged` / `newer-version`; explicit newer-build recovery path; future key preserved if a v1 wallet is later saved or deleted.                                            | `future-key-only`                                                           |
 
 ## Migration rehearsal
 
@@ -466,18 +499,25 @@ as a follow-up for maintainer review with fixtures attached:
 
 ## Manual verification notes
 
-Worst three states to check in a real browser profile (`npm run dev`, DevTools
-→ Application → localStorage → edit `nyx.keystore.v1`):
+States to check in a real browser profile (`npm run dev`, DevTools →
+Application → localStorage → edit `nyx.keystore.v1`):
 
 1. **Truncated JSON** (`{"version":1,"kdf":"PBKDF2`): load `/unlock` → damaged
    card, replace button disabled until checkbox, blob still unchanged in
    DevTools after page load.
-2. **Newer schema** (`{"version":2,...}`): load `/unlock` → newer-version
-   copy, no password field, no auto-redirect; `/create` shows the damaged
-   warning and blocks create/import until acknowledged.
-3. **Blocked storage** (DevTools → Application → clear site data, or load in
+2. **Newer schema** (`{"version":2,...}`): load `/unlock` → "Wallet saved by a
+   newer version of Nyx" card with explicit newer-build steps, no password
+   field, no auto-redirect; `/create` warns and blocks create/import until
+   acknowledged.
+3. **Future key only** (`nyx.keystore.v2` present, `nyx.keystore.v1` missing):
+   load `/unlock` → same newer-version recovery card; `/create` does not offer
+   a clean setup or enabled create/import; sibling key unchanged.
+4. **Blocked storage** (DevTools → Application → clear site data, or load in
    private mode with storage blocked): `/unlock` shows "Wallet storage is
-   unavailable", not "no wallet" and not damaged.
+   unavailable"; `/create` shows the same unavailable card with create/import
+   blocked, not a clean form.
 
-Record the profile, browser version, observed screens, and screenshots in the
-PR. These manual notes are not a substitute for the automated fixture suite.
+Record the profile, browser version, observed screens, and any screenshots in
+the manual check record (`docs/testing-checklist.md` section 29). The current
+record covers these states in Chromium with no screenshots captured; these
+manual notes are not a substitute for the automated fixture suite.
